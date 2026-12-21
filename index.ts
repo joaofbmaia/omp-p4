@@ -123,23 +123,29 @@ export default function p4Extension(pi: ExtensionAPI) {
 	void loadDiffRenderer();
 
 	// Transcript rendering: a one-line summary collapsed, full coloured output expanded.
-	const text = (s: string) => new pi.pi.Text(s, 0, 0);
+	// Renderers return strings, which omp draws as text nodes (ANSI kept, wrapped to the width).
 	const resultText = (result: { content: { type: string; text?: string }[] }) =>
 		result.content.map(c => (c.type === "text" ? (c.text ?? "") : "")).join("\n");
+	// Run as a tool command among others on one bash line, a tool's card gets no text (omp prints the
+	// output below it); draw nothing rather than "(no diff)".
+	const ifOutput = (result: { content: { type: string; text?: string }[] }, draw: (out: string) => string) => {
+		const out = resultText(result);
+		return out.trim() ? draw(out) : undefined;
+	};
 	const callTitle = (label: string, detail: string) => (_args: unknown, _options: unknown, theme: ThemeLike) =>
-		text(`${theme.fg("toolTitle", theme.bold(label))}${detail ? ` ${theme.fg("dim", detail)}` : ""}`);
+		`${theme.fg("toolTitle", theme.bold(label))}${detail ? ` ${theme.fg("dim", detail)}` : ""}`;
 	const renderers = {
 		opened: {
 			renderCall: (args: unknown, _o: unknown, theme: ThemeLike) =>
-				text(theme.fg("toolTitle", theme.bold("P4 Opened")) + theme.fg("dim", (args as { all?: boolean })?.all ? " all changelists" : " this session")),
+				theme.fg("toolTitle", theme.bold("P4 Opened")) + theme.fg("dim", (args as { all?: boolean })?.all ? " all changelists" : " this session"),
 			renderResult: (result: { content: { type: string; text?: string }[]; details?: unknown }, o: { expanded: boolean }, theme: ThemeLike) =>
-				text(renderOpened((result.details as { files?: [] } | undefined)?.files ?? [], theme, o.expanded)),
+				renderOpened((result.details as { files?: [] } | undefined)?.files ?? [], theme, o.expanded),
 		},
 		diff: {
 			renderCall: (args: unknown, o: unknown, theme: ThemeLike) =>
 				callTitle("P4 Diff", ((args as { files?: string[] })?.files ?? []).join(", "))(args, o, theme),
 			renderResult: (result: { content: { type: string; text?: string }[] }, o: { expanded: boolean }, theme: ThemeLike) =>
-				text(renderDiffText(resultText(result), theme, o.expanded)),
+				ifOutput(result, out => renderDiffText(out, theme, o.expanded)),
 		},
 		resolve: {
 			renderCall: (args: unknown, o: unknown, theme: ThemeLike) => {
@@ -147,7 +153,7 @@ export default function p4Extension(pi: ExtensionAPI) {
 				return callTitle("P4 Resolve", [a?.action, ...(a?.files ?? [])].filter(Boolean).join(" "))(args, o, theme);
 			},
 			renderResult: (result: { content: { type: string; text?: string }[]; details?: unknown }, o: { expanded: boolean }, theme: ThemeLike) =>
-				text(renderResolve(resultText(result), result.details as { pending?: unknown[]; markers?: unknown[] }, theme, o.expanded)),
+				renderResolve(resultText(result), result.details as { pending?: unknown[]; markers?: unknown[] }, theme, o.expanded),
 		},
 		review: {
 			renderCall: (args: unknown, o: unknown, theme: ThemeLike) => {
@@ -155,7 +161,7 @@ export default function p4Extension(pi: ExtensionAPI) {
 				return callTitle("P4 Review", review ? `#${review}` : "")(args, o, theme);
 			},
 			renderResult: (result: { content: { type: string; text?: string }[] }, o: { expanded: boolean }, theme: ThemeLike) =>
-				text(renderReview(resultText(result), theme, o.expanded)),
+				ifOutput(result, out => renderReview(out, theme, o.expanded)),
 		},
 	};
 
