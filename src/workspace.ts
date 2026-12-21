@@ -197,6 +197,14 @@ export async function openedState(ws: Workspace, files: string[]): Promise<Map<s
 	return state;
 }
 
+/** Which of `files` the client has synced from the depot (one fstat; files p4 doesn't know are left out). */
+export async function syncedFiles(ws: Workspace, files: string[]): Promise<Set<string>> {
+	const result = await p4(["fstat", "-T", "clientFile,haveRev", ...files], { cwd: ws.cwd });
+	// "no such file(s)" and "not in client view" are warnings, not errors.
+	if (result.errors.length > 0) throw new P4Error(`p4 fstat failed: ${result.errors.join("\n")}`, result);
+	return new Set(result.records.filter(r => r.clientFile && r.haveRev).map(r => r.clientFile));
+}
+
 /**
  * Open an existing depot file for edit in pending changelist `change` and confirm
  * it became writable. Throws with p4's own message otherwise (exclusive lock held

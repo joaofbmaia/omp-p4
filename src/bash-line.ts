@@ -12,7 +12,7 @@
 export function onlyToolCommands(command: string, tools: readonly string[]): boolean {
 	if (/[<>`]|\$\(/.test(command)) return false;
 	let ran = false;
-	for (const segment of command.split(/&&|\|\||[;|\n]/)) {
+	for (const segment of command.split(/&&|\|\||[;|&\n]/)) {
 		const word = /^\s*(\S+)/.exec(segment)?.[1];
 		if (word === undefined) continue;
 		if (word === "cd") continue;
@@ -37,6 +37,8 @@ export interface BashChanges {
 	deleted: string[];
 	/** Files that existed before and still exist, with new content. */
 	modified: string[];
+	/** Moves (also in `deleted` and `created`): omp pairs a deleted file with a new one of the same content. */
+	moved: { from: string; to: string }[];
 	/** Changed files omp counted but did not list (past its per-call cap). */
 	omitted: number;
 }
@@ -47,7 +49,7 @@ export interface BashChanges {
  * paths. Empty for older omp, which records nothing.
  */
 export function bashChanges(details: unknown): BashChanges {
-	const out: BashChanges = { created: [], deleted: [], modified: [], omitted: 0 };
+	const out: BashChanges = { created: [], deleted: [], modified: [], moved: [], omitted: 0 };
 	if (typeof details !== "object" || details === null) return out;
 	const d = details as { changes?: unknown; changesOmitted?: unknown };
 	if (typeof d.changesOmitted === "number") out.omitted = d.changesOmitted;
@@ -61,6 +63,7 @@ export function bashChanges(details: unknown): BashChanges {
 		else if (typeof c.args?.rename === "string" && c.args.rename) {
 			out.deleted.push(p);
 			out.created.push(c.args.rename);
+			out.moved.push({ from: p, to: c.args.rename });
 		} else if (c.args?.op === "delete") out.deleted.push(p);
 		else out.modified.push(p);
 	}

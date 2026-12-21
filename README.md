@@ -45,7 +45,7 @@ you:   send both for review
 - old contents are written back;
 - files moved between changelists go back;
 - deleted or reverted files are reopened in their old changelist.
-- files the agent created without opening them are removed (with `bash` too, when omp listed the file and the line ran no p4), and unopened files it changed get their old content back.
+- files the agent created without opening them are removed (with `bash` too, when omp listed the file and the line ran no p4), and unopened files it changed get their old content back. A file bash moved goes back to where it was. A file the client has synced from the depot is never removed, even when a script synced it.
 
 The snapshots are local only; nothing is shelved. They last for the omp session, and content beyond 64 MB per prompt isn't kept.
 

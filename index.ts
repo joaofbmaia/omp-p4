@@ -50,7 +50,7 @@ import {
 	applyRestore,
 	captureFiles,
 	captureOpened,
-	recordCreated,
+	recordBashChanges,
 	describePlan,
 	planIsEmpty,
 	planRestore,
@@ -129,7 +129,7 @@ export default function p4Extension(pi: ExtensionAPI) {
 	const resultText = (result: { content: { type: string; text?: string }[] }) =>
 		result.content.map(c => (c.type === "text" ? (c.text ?? "") : "")).join("\n");
 	// Run as a tool command among others on one bash line, a tool's card gets no text (omp prints the
-	// output below it); draw nothing rather than "(no diff)".
+	// output below it); draw nothing rather than an empty summary ("(no diff)", "no opened files").
 	const ifOutput = (result: { content: { type: string; text?: string }[] }, draw: (out: string) => string) => {
 		const out = resultText(result);
 		return out.trim() ? draw(out) : undefined;
@@ -141,7 +141,7 @@ export default function p4Extension(pi: ExtensionAPI) {
 			renderCall: (args: unknown, _o: unknown, theme: ThemeLike) =>
 				theme.fg("toolTitle", theme.bold("P4 Opened")) + theme.fg("dim", (args as { all?: boolean })?.all ? " all changelists" : " this session"),
 			renderResult: (result: { content: { type: string; text?: string }[]; details?: unknown }, o: { expanded: boolean }, theme: ThemeLike) =>
-				renderOpened((result.details as { files?: [] } | undefined)?.files ?? [], theme, o.expanded),
+				ifOutput(result, () => renderOpened((result.details as { files?: [] } | undefined)?.files ?? [], theme, o.expanded)),
 		},
 		diff: {
 			renderCall: (args: unknown, o: unknown, theme: ThemeLike) =>
@@ -155,7 +155,7 @@ export default function p4Extension(pi: ExtensionAPI) {
 				return callTitle("P4 Resolve", [a?.action, ...(a?.files ?? [])].filter(Boolean).join(" "))(args, o, theme);
 			},
 			renderResult: (result: { content: { type: string; text?: string }[]; details?: unknown }, o: { expanded: boolean }, theme: ThemeLike) =>
-				renderResolve(resultText(result), result.details as { pending?: unknown[]; markers?: unknown[] }, theme, o.expanded),
+				ifOutput(result, out => renderResolve(out, result.details as { pending?: unknown[]; markers?: unknown[] }, theme, o.expanded)),
 		},
 		review: {
 			renderCall: (args: unknown, o: unknown, theme: ThemeLike) => {
@@ -181,6 +181,8 @@ export default function p4Extension(pi: ExtensionAPI) {
 	const existedBefore = new Map<string, Set<string>>();
 	/** New or deleted files already pointed out to the agent. */
 	const mentioned = new Set<string>();
+	/** This prompt already told the agent that bash changed more files than omp listed. */
+	let omittedNoted = false;
 	/** Code state before each prompt's first change, keyed by that prompt's user message entry, then by client. */
 	const snapshots = new Map<string, Map<string, Snapshot>>();
 	/** The current prompt's snapshots (taken lazily, on the first mutating tool call). */
@@ -411,6 +413,7 @@ export default function p4Extension(pi: ExtensionAPI) {
 		// must not delete synced files: leave a line that runs p4 to the agent.
 		if (mentionsP4(String((event.input as { command?: unknown }).command ?? ""))) return;
 		const created = new Set(changes.created.map(canonical));
+		const moved = changes.moved.map(m => ({ from: canonical(m.from), to: canonical(m.to) }));
 		const groups = await withinBudget(groupByWorkspace(ctx, changed.map(canonical)), HOOK_BUDGET_MS);
 		if (groups === TIMED_OUT) {
 			slowNotice(ctx, "finding which Perforce client a file belongs to");
@@ -422,7 +425,8 @@ export default function p4Extension(pi: ExtensionAPI) {
 			trackEdits(ws, present);
 			if (ctx.agent?.kind !== "sub") {
 				const snap = promptSnapshots?.get(ws.client);
-				if (snap) recordCreated(snap, files.filter(f => created.has(f)));
+				// A move lands with its target's client: rewind removes the target only if it can put the source back.
+				if (snap) await recordBashChanges(snap, files.filter(f => created.has(f)), moved.filter(m => files.includes(m.to)));
 			}
 			for (const file of files) {
 				if (mentioned.has(file)) continue;
@@ -439,8 +443,11 @@ export default function p4Extension(pi: ExtensionAPI) {
 				`Not in Perforce yet (bash does not open files):\n${unopened.join("\n")}\nIf they belong in the change, open them with p4_reconcile; leave out scratch files, notes and generated output.`,
 			);
 		}
-		if (changes.omitted > 0 && groups.size > 0) {
-			context.push(`Bash changed ${changes.omitted} more file(s) than omp listed; if any were created or deleted in a Perforce client, open those that belong with p4_reconcile.`);
+		if (changes.omitted > 0 && groups.size > 0 && !omittedNoted) {
+			omittedNoted = true;
+			context.push(
+				`Bash changed more files than omp lists (${changes.omitted} not shown). Files it created or deleted in a Perforce client are not opened, and rewind cannot undo them: open those that belong with p4_reconcile.`,
+			);
 		}
 		return context.length ? { additionalContext: context.join("\n\n") } : undefined;
 	});
@@ -648,6 +655,7 @@ export default function p4Extension(pi: ExtensionAPI) {
 		// A new prompt gets its own snapshot on its first change, and its own summary line.
 		if (ctx.agent?.kind !== "sub") {
 			promptSnapshots = undefined;
+			omittedNoted = false;
 			router.startPrompt(event.prompt);
 		}
 		const found = await withinBudget(sessionRoots(ctx), HOOK_BUDGET_MS);

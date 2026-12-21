@@ -14,7 +14,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { p4Strict } from "./p4";
-import { createChange, isStaleChangeError, type OpenedFile, openedFiles, openForDelete, reopen, type Workspace } from "./workspace";
+import { createChange, isStaleChangeError, type OpenedFile, openedFiles, openForDelete, reopen, syncedFiles, type Workspace } from "./workspace";
 
 const MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024;
 
@@ -77,11 +77,28 @@ export async function captureOpened(snapshot: Snapshot, changes?: Set<string>, d
 
 /**
  * After bash: files it created did not exist before (omp's own record says so), so rewind can
- * remove them even though nothing copied them beforehand. Files seen earlier this prompt keep
- * their first record.
+ * remove them even though nothing copied them beforehand. A move's source had the content its
+ * target has now (that is how omp pairs them), so rewind puts the source back and removes the
+ * target; when the source can't be kept (size cap, target gone), the target is left alone too.
+ * Files seen earlier this prompt keep their first record.
  */
-export function recordCreated(snapshot: Snapshot, files: string[]): void {
-	for (const file of files) if (!snapshot.contents.has(file)) snapshot.contents.set(file, null);
+export async function recordBashChanges(snapshot: Snapshot, created: string[], moved: { from: string; to: string }[]): Promise<void> {
+	const targets = new Set(moved.map(m => m.to));
+	for (const file of created) if (!targets.has(file) && !snapshot.contents.has(file)) snapshot.contents.set(file, null);
+	for (const { from, to } of moved) {
+		if (!snapshot.contents.has(from)) {
+			if (snapshot.skipped.has(from)) continue;
+			const content = await fs.readFile(to).catch(() => null);
+			if (!content || snapshot.bytes + content.length > MAX_SNAPSHOT_BYTES) {
+				snapshot.complete = false;
+				snapshot.skipped.add(from);
+				continue;
+			}
+			snapshot.bytes += content.length;
+			snapshot.contents.set(from, content);
+		}
+		if (!snapshot.contents.has(to)) snapshot.contents.set(to, null);
+	}
 }
 
 export interface RestorePlan {
@@ -133,6 +150,11 @@ export async function planRestore(ws: Workspace, snapshot: Snapshot): Promise<Re
 		} else if (!now || !now.equals(content)) {
 			plan.unopened.push({ path: p, content });
 		}
+	}
+	// A file p4 has synced came from the depot (a script that ran `p4 sync`), not from the agent: keep it.
+	if (plan.remove.length > 0) {
+		const synced = await syncedFiles(ws, plan.remove);
+		plan.remove = plan.remove.filter(p => !synced.has(p));
 	}
 	return plan;
 }
