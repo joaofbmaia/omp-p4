@@ -1,8 +1,9 @@
 /**
  * Transcript rendering for the p4 tools, in the style of omp's built-in tools:
  * a one-line summary when collapsed, the full coloured output when expanded.
- * Diffs use the theme's own diff colours, and omp's diff renderer (word-level
- * highlighting) when it can be loaded.
+ * Renderers return strings: omp draws a string as a text node that keeps ANSI
+ * styling and wraps. Diffs use the theme's own diff colours, and omp's diff
+ * renderer (line numbers, word-level highlighting) when it can be loaded.
  */
 
 /** The bits of omp's Theme these renderers use. */
@@ -11,16 +12,21 @@ export interface ThemeLike {
 	bold(text: string): string;
 }
 
-type DiffRenderer = (diffText: string, options?: { filePath?: string }) => string;
-let ompRenderDiff: DiffRenderer | undefined;
+/** omp's diff renderer (`@oh-my-pi/pi-tui/text/diff`), typed loosely: it wants omp's full Theme. */
+interface OmpDiff {
+	parseUnifiedDiff(text: string): unknown[];
+	compactDiffText(hunks: unknown[]): string;
+	renderDiff(text: string, options: { theme: unknown; path?: string }): string[];
+}
+let ompDiff: OmpDiff | undefined;
 
 /** Load omp's own diff renderer (internal module; plain colouring is the fallback). */
 export async function loadDiffRenderer(): Promise<void> {
 	try {
-		const mod = (await import("@oh-my-pi/pi-tui/chrome/diff")) as { renderDiff?: DiffRenderer };
-		ompRenderDiff = mod.renderDiff;
+		const mod = (await import("@oh-my-pi/pi-tui/text/diff")) as Partial<OmpDiff>;
+		ompDiff = mod.parseUnifiedDiff && mod.compactDiffText && mod.renderDiff ? (mod as OmpDiff) : undefined;
 	} catch {
-		ompRenderDiff = undefined;
+		ompDiff = undefined;
 	}
 }
 
@@ -66,10 +72,11 @@ function stats(theme: ThemeLike, added: number, removed: number): string {
 }
 
 function colourHunk(theme: ThemeLike, lines: string[], filePath: string): string {
-	const body = lines.filter(l => !l.startsWith("@@"));
-	if (ompRenderDiff && body.length > 0) {
+	if (ompDiff) {
 		try {
-			return ompRenderDiff(body.join("\n"), { filePath });
+			// omp draws its numbered compact form; the @@ headers give the line numbers.
+			const hunks = ompDiff.parseUnifiedDiff(lines.join("\n"));
+			if (hunks.length > 0) return ompDiff.renderDiff(ompDiff.compactDiffText(hunks), { theme, path: filePath.replace(/^\/\//, "") }).join("\n");
 		} catch {
 			// fall through to plain colouring
 		}

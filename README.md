@@ -53,7 +53,7 @@ The snapshots are local only; nothing is shelved. They last for the omp session,
 
 **Footer.** Shows the changelists the session works in (`p4 · 4711 fifo depth (3) · 4730 alu tb (2)`), or `p4 · N open` before anything changed, plus `M to resolve` when resolves are pending. It's refreshed in the background, and only after something Perforce-related happened.
 
-**Transcript.** The p4 tools render like omp's own: a one-line summary collapsed (files and +/- counts, opened files by action, resolves left, a review's state and open tasks), and the full output expanded. Diffs use omp's own diff renderer, with word-level highlighting.
+**Transcript.** The p4 tools render like omp's own: a one-line summary collapsed (files and +/- counts, opened files by action, resolves left, a review's state and open tasks), and the full output expanded. Diffs use omp's own diff renderer, with line numbers and word-level highlighting. omp runs extension tools as bash commands by default (`tools.commands`); their cards inside the bash call render the same way.
 
 **Messages.** Expired tickets ("run `p4 login`") and untrusted SSL servers ("check the fingerprint and run `p4 trust`"; the extension never trusts a server for you) are reported as such, instead of the extension silently doing nothing. In headless `omp -p` runs, messages go to stderr.
 
@@ -179,11 +179,11 @@ ln -s ~/Documents/GitHub/omp-p4 ~/.omp/agent/extensions/p4
 
 To load it for one run only: `omp -e ~/Documents/GitHub/omp-p4/index.ts`.
 
-Requires `p4` on `PATH`, a client configured for the directory (`P4CONFIG`, `P4CLIENT`, …) and a valid ticket. When a ticket expires mid-session, p4 errors tell you to run `p4 login`. For an SSL server, trust its fingerprint once with `p4 trust`.
+Requires omp 19.2 or later (19.2 changed how extensions draw in the transcript; on older omp, install commit `056702d`, omp-p4 0.3.0: `omp plugin install "github:joaofbmaia/omp-p4#056702d49691e342bf72754f6e03ecc4637a0325"`). Also requires `p4` on `PATH`, a client configured for the directory (`P4CONFIG`, `P4CLIENT`, …) and a valid ticket. When a ticket expires mid-session, p4 errors tell you to run `p4 login`. For an SSL server, trust its fingerprint once with `p4 trust`.
 
 ## Status
 
-Type-checked against omp 18.13.3 and 18.15.0. It loads in omp's RPC mode with all its commands and `p4://` registered. `bun test` runs two suites:
+Type-checked against omp 19.2.0 and 19.4.8. It loads in omp's RPC mode with all its commands and `p4://` registered. `bun test` runs two suites:
 
 - **Unit tests:** changelist routing (provisional descriptions, the end-of-prompt line, what the agent created across sessions), changelist plans including joins, marker conversion, review sizing, comment formatting, `.ignore` sync, `p4://` parsing and multi-root classification.
 - **Live tests** (`test/live.test.ts`): run against a real, throwaway Perforce server (verified with p4/p4d 2026.1). They check out read-only files, open adds, reconcile, diff, take and restore rewind snapshots (including files in your own changelists and moves between changelists), route new files into your changelist and find it by its words, delete empty agent changelists, create changelists, shelve (including `shelve -r` on a never-shelved change), unshelve onto open files, resolve (`-am` and `-af`), convert markers, and resolve `p4://` URLs through omp's own router. Files in a nested git checkout are left alone. The tests skip when `p4`/`p4d` aren't installed, and need nothing beyond `brew install --cask perforce`.
