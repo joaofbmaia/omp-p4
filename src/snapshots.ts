@@ -75,6 +75,15 @@ export async function captureOpened(snapshot: Snapshot, changes?: Set<string>, d
 	);
 }
 
+/**
+ * After bash: files it created did not exist before (omp's own record says so), so rewind can
+ * remove them even though nothing copied them beforehand. Files seen earlier this prompt keep
+ * their first record.
+ */
+export function recordCreated(snapshot: Snapshot, files: string[]): void {
+	for (const file of files) if (!snapshot.contents.has(file)) snapshot.contents.set(file, null);
+}
+
 export interface RestorePlan {
 	/** Opened after the snapshot: back to the have-revision (added files are removed). */
 	revert: OpenedFile[];
