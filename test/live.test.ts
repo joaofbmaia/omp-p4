@@ -20,7 +20,7 @@ import { p4 } from "../src/p4";
 import { changeDiff } from "../src/review";
 import { classifyRoot, groupByWorkspace, p4OwnsPath } from "../src/roots";
 import { ChangeRouter, findChange } from "../src/changes";
-import { applyRestore, captureFiles, planIsEmpty, planRestore, takeSnapshot } from "../src/snapshots";
+import { applyRestore, captureFiles, planIsEmpty, planRestore, recordBashChanges, takeSnapshot } from "../src/snapshots";
 import {
 	convertMarkersToGit,
 	createChange,
@@ -232,6 +232,24 @@ describe.skipIf(!LIVE)("live Perforce server", () => {
 		expect(opened.find(f => f.depotFile === "//depot/rtl/top.sv")?.change).toBe(mine);
 		await p4(["revert", a("rtl/top.sv")], { cwd: a(), tagged: false });
 		await p4(["change", "-d", mine], { cwd: a(), tagged: false });
+	});
+
+	test("rewind after bash: a moved file goes back, a synced file is kept", async () => {
+		const from = a("rtl/notes.txt");
+		const to = a("rtl/notes2.txt");
+		fs.writeFileSync(from, "only copy\n");
+		const snapshot = await takeSnapshot(wsA);
+		// bash ran `mv rtl/notes.txt rtl/notes2.txt`, and a script synced rtl/top.sv (omp lists both as new).
+		fs.renameSync(from, to);
+		await recordBashChanges(snapshot, [to, a("rtl/top.sv")], [{ from, to }]);
+		const plan = await planRestore(wsA, snapshot);
+		expect(plan.remove).toEqual([to]);
+		expect(plan.unopened.map(u => u.path)).toEqual([from]);
+		await applyRestore(wsA, plan);
+		expect(read(from)).toBe("only copy\n");
+		expect(fs.existsSync(to)).toBe(false);
+		expect(fs.existsSync(a("rtl/top.sv"))).toBe(true);
+		fs.rmSync(from);
 	});
 
 	test("routing: new files follow the user's changelist; changelists are found by their words; empty ones go", async () => {

@@ -17,6 +17,7 @@ describe("onlyToolCommands", () => {
 		expect(onlyToolCommands("p4_opened; sed -i s/8/32/ fifo.sv", tools)).toBe(false);
 		expect(onlyToolCommands("p4 unshelve -s 4711", tools)).toBe(false);
 		expect(onlyToolCommands("p4_diff --files $(ls)", tools)).toBe(false);
+		expect(onlyToolCommands("p4_diff --files a.sv & rm -f rtl/fifo.sv", tools)).toBe(false);
 	});
 });
 
@@ -48,12 +49,13 @@ describe("bashChanges", () => {
 			created: ["/ws/rtl/new.sv", "/ws/b.sv"],
 			deleted: ["/ws/rtl/old.sv", "/ws/a.sv"],
 			modified: ["/ws/rtl/fifo.sv"],
+			moved: [{ from: "/ws/a.sv", to: "/ws/b.sv" }],
 			omitted: 3,
 		});
 	});
 
 	test("older omp records nothing", () => {
-		expect(bashChanges({ exitCode: 0 })).toEqual({ created: [], deleted: [], modified: [], omitted: 0 });
+		expect(bashChanges({ exitCode: 0 })).toEqual({ created: [], deleted: [], modified: [], moved: [], omitted: 0 });
 		expect(bashChanges(undefined).created).toEqual([]);
 	});
 });

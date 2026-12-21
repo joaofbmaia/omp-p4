@@ -32,8 +32,9 @@ const ctx = () => ({
 	ui: anything,
 });
 
-async function bashResult(command: string, changes: unknown[]): Promise<string> {
-	const event = { type: "tool_result", toolName: "bash", toolCallId: `c${Math.random()}`, input: { command }, details: { changes }, isError: false, content: [] };
+async function bashResult(command: string, changes: unknown[], changesOmitted?: number): Promise<string> {
+	const details = { changes, ...(changesOmitted ? { changesOmitted } : {}) };
+	const event = { type: "tool_result", toolName: "bash", toolCallId: `c${Math.random()}`, input: { command }, details, isError: false, content: [] };
 	const out: string[] = [];
 	for (const h of handlers.get("tool_result") ?? []) {
 		const r = (await h(event, ctx())) as { additionalContext?: string } | undefined;
@@ -80,6 +81,13 @@ describe("files bash created", () => {
 	test("a nested git checkout is git's", async () => {
 		fs.writeFileSync(dir("client/tools/gen/out.txt"), "x");
 		expect(await bashResult("make", [write(dir("client/tools/gen/out.txt"))])).toBe("");
+	});
+
+	test("files past omp's list are pointed out once per prompt", async () => {
+		fs.writeFileSync(dir("client/rtl/build1.sv"), "x");
+		fs.writeFileSync(dir("client/rtl/build2.sv"), "x");
+		expect(await bashResult("make", [write(dir("client/rtl/build1.sv"))], 40)).toContain("40 not shown");
+		expect(await bashResult("make", [write(dir("client/rtl/build2.sv"))], 40)).not.toContain("not shown");
 	});
 
 	test("a file changed in place gets no notice", async () => {
