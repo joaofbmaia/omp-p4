@@ -22,6 +22,7 @@ import { ChangeRouter, findChange, firstLine } from "./src/changes";
 import { renderDiffs } from "./src/diff";
 import { ignoreState, rememberDecline, wasDeclined, writeIgnore } from "./src/ignore-sync";
 import { isLoginError, isTrustError, P4Error, p4, p4Strict } from "./src/p4";
+import { bashChanges, mentionsP4, onlyToolCommands } from "./src/bash-line";
 import { loadDiffRenderer, renderDiffText, renderOpened, renderResolve, renderReview, type ThemeLike } from "./src/render";
 import { runReviewCommand } from "./src/review";
 import {
@@ -49,6 +50,7 @@ import {
 	applyRestore,
 	captureFiles,
 	captureOpened,
+	recordCreated,
 	describePlan,
 	planIsEmpty,
 	planRestore,
@@ -398,6 +400,51 @@ export default function p4Extension(pi: ExtensionAPI) {
 		return context.length ? { additionalContext: context.join("\n\n") } : undefined;
 	});
 
+	// ── After bash: files it created or deleted (omp lists them; no p4 call) ─
+
+	pi.on("tool_result", async (event, ctx) => {
+		if (event.toolName !== "bash") return;
+		const changes = bashChanges(event.details);
+		const changed = [...changes.created, ...changes.deleted, ...changes.modified];
+		if (changed.length === 0 && changes.omitted === 0) return;
+		// Files p4 itself wrote (sync, unshelve, print -o) are not the agent's new work, and rewind
+		// must not delete synced files: leave a line that runs p4 to the agent.
+		if (mentionsP4(String((event.input as { command?: unknown }).command ?? ""))) return;
+		const created = new Set(changes.created.map(canonical));
+		const groups = await withinBudget(groupByWorkspace(ctx, changed.map(canonical)), HOOK_BUDGET_MS);
+		if (groups === TIMED_OUT) {
+			slowNotice(ctx, "finding which Perforce client a file belongs to");
+			return;
+		}
+		const unopened: string[] = [];
+		for (const { ws, files } of groups.values()) {
+			const present = files.filter(f => fsSync.existsSync(f));
+			trackEdits(ws, present);
+			if (ctx.agent?.kind !== "sub") {
+				const snap = promptSnapshots?.get(ws.client);
+				if (snap) recordCreated(snap, files.filter(f => created.has(f)));
+			}
+			for (const file of files) {
+				if (mentioned.has(file)) continue;
+				const rel = path.relative(ctx.cwd, file) || file;
+				if (created.has(file) && present.includes(file)) unopened.push(`  new      ${rel}`);
+				else if (!present.includes(file) && !created.has(file)) unopened.push(`  deleted  ${rel}`);
+				else continue;
+				mentioned.add(file);
+			}
+		}
+		const context: string[] = [];
+		if (unopened.length > 0) {
+			context.push(
+				`Not in Perforce yet (bash does not open files):\n${unopened.join("\n")}\nIf they belong in the change, open them with p4_reconcile; leave out scratch files, notes and generated output.`,
+			);
+		}
+		if (changes.omitted > 0 && groups.size > 0) {
+			context.push(`Bash changed ${changes.omitted} more file(s) than omp listed; if any were created or deleted in a Perforce client, open those that belong with p4_reconcile.`);
+		}
+		return context.length ? { additionalContext: context.join("\n\n") } : undefined;
+	});
+
 	// ── Session wiring ──────────────────────────────────────────────────────
 
 	pi.on("session_start", async (_event, ctx) => {
@@ -520,6 +567,9 @@ export default function p4Extension(pi: ExtensionAPI) {
 		// So the result can tell a new file from an edited one (no p4 involved).
 		if (named.length > 0) existedBefore.set(event.toolCallId, new Set(named.filter(p => fsSync.existsSync(p))));
 		if (ctx.agent?.kind === "sub") return;
+		// A line that only runs p4 tools (omp mounts them as bash commands) changes files only through
+		// them, and they never took snapshots as top-level tools either: skip the copy.
+		if (event.toolName === "bash" && onlyToolCommands(String((event.input as { command?: unknown }).command ?? ""), P4_TOOLS)) return;
 
 		const snapshot = async () => {
 			if (!promptSnapshots) {
@@ -753,6 +803,9 @@ export default function p4Extension(pi: ExtensionAPI) {
 			"change?": type("string").describe("pending changelist to open them in"),
 		}),
 		approval: "write",
+		// The agent is told to use this whenever it creates a file, so it stays a real tool rather than a
+		// bash command it would first have to look up with --help.
+		loadMode: "essential",
 		async execute(_id, params: { paths: string[]; preview?: boolean; change?: string }, _signal, _onUpdate, ctx) {
 			await ready(ctx);
 			const local = params.paths.filter(p => !isDepotPath(p)).map(p => p.replace(/\/\.\.\.$/, ""));
@@ -807,6 +860,8 @@ export default function p4Extension(pi: ExtensionAPI) {
 			"root?": type("string").describe("session root (Perforce client); default: the current one"),
 		}),
 		approval: (args: unknown) => (["list", "find"].includes((args as { action?: string })?.action ?? "") ? "read" : "write"),
+		// Steering ("new CL for this") comes from the user mid-task; keep it a real tool (see p4_reconcile).
+		loadMode: "essential",
 		async execute(
 			_id,
 			params: { action: "list" | "find" | "new" | "use" | "move" | "describe"; change?: string; description?: string; files?: string[]; root?: string },

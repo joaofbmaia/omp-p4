@@ -1,6 +1,6 @@
 {
 	"name": "omp-p4",
-	"version": "0.4.0",
+	"version": "0.4.1",
 	"private": true,
 	"description": "Perforce support for oh-my-pi: check-out on write, changelists that follow your work, shelves, P4 Code Review, p4:// URLs",
 	"type": "module",
