@@ -183,7 +183,7 @@ Requires omp 19.2 or later (19.2 changed how extensions draw in the transcript; 
 
 ## Status
 
-Type-checked against omp 19.2.0 and 19.4.8. It loads in omp's RPC mode with all its commands and `p4://` registered. `bun test` runs two suites:
+Type-checked against omp 19.2.0 and 19.8.6. It loads in omp's RPC mode with all its commands and `p4://` registered. `bun test` runs two suites:
 
 - **Unit tests:** changelist routing (provisional descriptions, the end-of-prompt line, what the agent created across sessions), changelist plans including joins, marker conversion, review sizing, comment formatting, `.ignore` sync, `p4://` parsing and multi-root classification.
 - **Live tests** (`test/live.test.ts`): run against a real, throwaway Perforce server (verified with p4/p4d 2026.1). They check out read-only files, open adds, reconcile, diff, take and restore rewind snapshots (including files in your own changelists and moves between changelists), route new files into your changelist and find it by its words, delete empty agent changelists, create changelists, shelve (including `shelve -r` on a never-shelved change), unshelve onto open files, resolve (`-am` and `-af`), convert markers, and resolve `p4://` URLs through omp's own router. Files in a nested git checkout are left alone. The tests skip when `p4`/`p4d` aren't installed, and need nothing beyond `brew install --cask perforce`.
